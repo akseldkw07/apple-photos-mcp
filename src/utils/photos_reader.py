@@ -52,6 +52,8 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from uuid import uuid4
 
+import fork_terms
+
 
 # ---------------------------------------------------------------------------
 # macOS Automation (Apple Events → Photos) permission — STDLIB ONLY
@@ -1029,6 +1031,7 @@ def cmd_library_info(args):
 def cmd_query(args):
     """Run a query against the library and return matching photos."""
     db = _open_db(args.library)
+    unmatched = fork_terms.resolve_query(args, db)  # fork-local, see docs/FORK.md
     options = _query_options(args)
     photos = db.query(options)
 
@@ -1080,6 +1083,7 @@ def cmd_query(args):
         "count": total,
         "returned": len(page),
         "photos": [_photo_summary(p) for p in page],
+        **({"unmatched": unmatched} if unmatched else {}),
     }
 
 

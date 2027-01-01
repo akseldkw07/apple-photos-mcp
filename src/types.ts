@@ -199,6 +199,8 @@ export interface QueryResult {
   /** Number of photo summaries actually returned (post-limit page size). */
   returned: number;
   photos: PhotoSummary[];
+  /** Fork-local: people and labels in the query that don't exist, with close matches. */
+  unmatched?: Record<string, Record<string, string[]>>;
 }
 
 export interface ExportResult {

@@ -38499,6 +38499,42 @@ function integerNumber() {
   return external_exports.number().refine(Number.isInteger, { message: "Expected integer" }).meta({ type: "integer" });
 }
 
+// src/utils/forkAnnotations.ts
+var READ_ONLY = /* @__PURE__ */ new Set([
+  "doctor",
+  "find-duplicates",
+  "get-photo",
+  "get-photos",
+  "get-selected-photos",
+  "get-thumbnail",
+  "health-check",
+  "library-info",
+  "list-albums",
+  "list-folders",
+  "list-keywords",
+  "list-persons",
+  "query"
+]);
+function forkAnnotations(name) {
+  const readOnly = READ_ONLY.has(name);
+  return {
+    readOnlyHint: readOnly,
+    destructiveHint: !readOnly,
+    idempotentHint: readOnly,
+    openWorldHint: false
+  };
+}
+
+// src/utils/searchHint.ts
+function searchHint(unmatched) {
+  return Object.entries(unmatched ?? {}).flatMap(
+    ([kind, words]) => Object.entries(words).map(
+      ([word, close]) => `
+No ${kind} is called "${word}" in this library. ` + (close.length ? `Closest: ${close.join(", ")}.` : "Nothing is close to it.")
+    )
+  ).join("");
+}
+
 // src/tools/respond.ts
 function successResponse(message, structured) {
   const res = { content: [{ type: "text", text: message }] };
@@ -38872,7 +38908,8 @@ var uuidSchema = external_exports.string().max(256).regex(
   "must be a Photos UUID \u2014 hexadecimal segments separated by dashes (e.g. 1EB2B765-0765-43BA-A90C-0F0AE547B343)"
 );
 function registerTool(name, config2, cb) {
-  return registerToolWithContracts(server, name, config2, cb);
+  const annotations = { ...forkAnnotations(name), ...config2.annotations };
+  return registerToolWithContracts(server, name, { ...config2, annotations }, cb);
 }
 registerTool(
   "health-check",
@@ -38956,7 +38993,9 @@ registerTool(
       uuid: external_exports.array(external_exports.string().max(256)).max(1e3).optional().describe("Specific UUIDs to fetch"),
       album: external_exports.array(external_exports.string().max(1024)).max(100).optional().describe("Album name(s); ANY-match"),
       keyword: external_exports.array(external_exports.string().max(1024)).max(100).optional().describe("Keyword(s); ANY-match"),
-      person: external_exports.array(external_exports.string().max(1024)).max(100).optional().describe("Person name(s); ANY-match"),
+      person: external_exports.array(external_exports.string().max(1024)).max(100).optional().describe(
+        "Person name(s); ANY-match, full name. An unknown name comes back with the closest ones"
+      ),
       fromDate: external_exports.string().max(64).optional().describe("ISO 8601 lower bound on photo date"),
       toDate: external_exports.string().max(64).optional().describe(
         "ISO 8601 upper bound on photo date. A bare date (e.g. 2025-06-30) includes that whole day; pass a full datetime (e.g. 2025-06-30T18:00:00) for a precise exclusive bound"
@@ -38982,7 +39021,7 @@ registerTool(
         'Imported within the trailing duration \u2014 "<number><unit>", unit s(econds) / m(inutes) / h(ours) / d(ays) / w(eeks), e.g. "7d" or "24h". The natural way to express "recently imported"'
       ),
       label: external_exports.array(external_exports.string().max(1024)).max(100).optional().describe(
-        "ML classification label(s) from Photos object detection (the labels field of get-photo, e.g. Dog, Beach, Text); ANY-match, exact whole-string"
+        "ML classification label(s) from Photos object detection (the labels field of get-photo, e.g. Dog, Beach, Text); ANY-match, whole label, capitals ignored. An unknown label comes back with the closest existing ones"
       ),
       folder: external_exports.array(external_exports.string().max(1024)).max(100).optional().describe(
         "Folder name(s)/path(s) \u2014 matches photos in albums that live inside the folder; ANY-match (see list-folders for names)"
@@ -39035,10 +39074,11 @@ registerTool(
   withErrorHandling(async ({ library, ...filters }) => {
     const result = await manager.query(filters, library);
     if (result.count === 0) {
-      return successResponse("No photos matched the query.", {
+      return successResponse("No photos matched the query." + searchHint(result.unmatched), {
         count: 0,
         returned: 0,
-        photos: []
+        photos: [],
+        ...result.unmatched && { unmatched: result.unmatched }
       });
     }
     const lines = result.photos.map((p) => {
@@ -39052,12 +39092,13 @@ registerTool(
     });
     const returned = result.returned ?? result.photos.length;
     const header = result.count > returned ? `Found ${result.count} photo(s), returning the first ${returned} (raise limit for more):` : `Found ${result.count} photo(s):`;
-    return successResponse(`${header}
+    return successResponse(`${header}${searchHint(result.unmatched)}
 
 ${lines.join("\n")}`, {
       count: result.count,
       returned,
-      photos: result.photos
+      photos: result.photos,
+      ...result.unmatched && { unmatched: result.unmatched }
     });
   }, "query")
 );
