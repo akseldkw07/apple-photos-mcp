@@ -14,6 +14,8 @@ import { PhotosManager } from "./services/photosManager.js";
 import { killActiveSidecars } from "./utils/python.js";
 import { withJsonSchema2020_12 } from "./utils/jsonSchemaDialect.js";
 import { integerNumber, registerToolWithContracts } from "./utils/toolRegistration.js";
+import { forkAnnotations } from "./utils/forkAnnotations.js";
+import { searchHint } from "./utils/searchHint.js";
 import type { SidecarProgress } from "./utils/sidecarClient.js";
 import { imageResponse, successResponse, withErrorHandling } from "./tools/respond.js";
 import { runDoctor, formatDoctorReport } from "./tools/doctor.js";
@@ -84,7 +86,8 @@ function registerTool<
   },
   cb: ToolCallback<InputArgs>
 ): RegisteredTool {
-  return registerToolWithContracts(server, name, config, cb);
+  const annotations = { ...forkAnnotations(name), ...config.annotations };
+  return registerToolWithContracts(server, name, { ...config, annotations }, cb);
 }
 
 registerTool(
@@ -194,7 +197,9 @@ registerTool(
         .array(z.string().max(1024))
         .max(100)
         .optional()
-        .describe("Person name(s); ANY-match"),
+        .describe(
+          "Person name(s); ANY-match, full name. An unknown name comes back with the closest ones"
+        ),
       fromDate: z.string().max(64).optional().describe("ISO 8601 lower bound on photo date"),
       toDate: z
         .string()
@@ -248,7 +253,8 @@ registerTool(
         .optional()
         .describe(
           "ML classification label(s) from Photos object detection (the labels field of " +
-            "get-photo, e.g. Dog, Beach, Text); ANY-match, exact whole-string"
+            "get-photo, e.g. Dog, Beach, Text); ANY-match, whole label, capitals ignored. " +
+            "An unknown label comes back with the closest existing ones"
         ),
       folder: z
         .array(z.string().max(1024))
@@ -356,10 +362,11 @@ registerTool(
   withErrorHandling(async ({ library, ...filters }) => {
     const result = await manager.query(filters, library);
     if (result.count === 0) {
-      return successResponse("No photos matched the query.", {
+      return successResponse("No photos matched the query." + searchHint(result.unmatched), {
         count: 0,
         returned: 0,
         photos: [],
+        ...(result.unmatched && { unmatched: result.unmatched }),
       });
     }
     const lines = result.photos.map((p) => {
@@ -376,10 +383,11 @@ registerTool(
       result.count > returned
         ? `Found ${result.count} photo(s), returning the first ${returned} (raise limit for more):`
         : `Found ${result.count} photo(s):`;
-    return successResponse(`${header}\n\n${lines.join("\n")}`, {
+    return successResponse(`${header}${searchHint(result.unmatched)}\n\n${lines.join("\n")}`, {
       count: result.count,
       returned,
       photos: result.photos,
+      ...(result.unmatched && { unmatched: result.unmatched }),
     });
   }, "query")
 );

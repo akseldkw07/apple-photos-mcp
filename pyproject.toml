@@ -1,0 +1,9 @@
+# Fork-local (docs/FORK.md): settings for the shared hooks. They leave upstream's Python alone.
+[tool.black]
+line-length = 120
+force-exclude = '^/(src|test)/'
+
+[tool.pyright]
+include = ["scripts"]
+ignore = ["src", "test"]
+pythonVersion = "3.13"
